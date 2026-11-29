@@ -35,3 +35,13 @@ app_legacy.py
 models/v1/per_class_metrics_random_forest.csv
 models/v1/per_class_metrics_dummy_most_frequent.csv
 models/v1/per_class_metrics_dummy_stratified.csv
+
+# --- command-line run outputs and local experiment folders ---
+runs/
+models/v1_retrain/
+.model-partial-*
+
+# --- restricted third-party-derived material: kept LOCAL until the redistribution terms of the source dataset are clarified ---
+# (local external-compatibility-test results; the external LAS files themselves are never in this repository)
+results/v2_external/
+docs/EXTERNAL_LAS_TEST.md

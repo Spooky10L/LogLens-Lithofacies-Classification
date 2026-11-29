@@ -7,5 +7,5 @@ plotly==7.2.0
 matplotlib==3.11.2
 joblib==1.6.0
 pytest==9.2.0
-# Only needed by the earlier prototype pipeline (src/prepare_force.py); v1 uses its own LAS reader.
+# LAS reader for v2 (src/v2/las_io.py) and the earlier prototype pipeline. v1 training keeps its own regular-expression reader.
 lasio==0.34
