@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "model_file": "random_forest_pipeline.joblib",
+  "sha256": "042d926c26ef2fa1c57edd251abfd0479d285bab2f51a36164472ddfdde124b3",
+  "size_bytes": 784452786,
+  "trained_with": {
+    "python": "3.13.7",
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "numpy": "2.5.5",
+    "pandas": "3.1.1",
+    "sklearn": "1.9.1"
+  },
+  "required": {
+    "sklearn": "1.9.1",
+    "numpy_major": "2"
+  },
+  "features": [
+    "GR",
+    "RHOB",
+    "NPHI",
+    "RDEP",
+    "DTC",
+    "CALI"
+  ],
+  "classes": [
+    30000,
+    65000,
+    65030,
+    70000,
+    70032,
+    74000,
+    80000,
+    86000,
+    88000,
+    90000,
+    93000,
+    99000
+  ],
+  "n_expanded_features": 12,
+  "training_units": {
+    "GR": "gAPI",
+    "RHOB": "g/cm3",
+    "NPHI": "v/v",
+    "RDEP": "ohm.m",
+    "DTC": "us/ft",
+    "CALI": "inch"
+  },
+  "notes": "Frozen LogLens v1.0 Random Forest. Distribute as a GitHub Release asset, never in Git. Never load a model file that does not match this SHA-256."
+}
