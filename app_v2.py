@@ -158,6 +158,10 @@ def decisions_ui(fp, base_ins, cur_ins, cur_error, dec: dict) -> None:
         with st.expander(f"{f}: {title}", expanded=needs_map or f in pending_feats):
             if fm.candidates:
                 show_table(H.candidate_table(fm))
+                with st.popover("Full evidence details", help="Complete description, evidence checks and conflicts for each candidate curve"):
+                    for title_, md_ in H.candidate_details(fm):
+                        st.markdown(f"**{title_}**")
+                        st.markdown(md_)
             for r_ in fm.reasons:
                 st.caption(f"Reason: {r_}")
             for w in fm.warnings:
@@ -216,8 +220,16 @@ def stage_qc(base_out, cur_out, fp, dec) -> None:
     st.markdown("**Per-feature usability and missing data**")
     show_table(H.usability_table(p))
     st.caption("Ordinary missing values are left to the trained imputer. No depth row is ever deleted.")
+    with st.expander("Itemised QC exclusions per feature (rows)"):
+        show_table(H.usability_table_full(p))
     st.markdown("**Unit information and conversions**")
     show_table(H.unit_table(p))
+    notes = H.unit_notes(p)
+    if notes:
+        with st.expander("Unit conversion details and notes"):
+            for title_, md_ in notes:
+                st.markdown(f"**{title_}**")
+                st.markdown(md_)
     st.markdown("**Suspected sentinel values**")
     s = H.sentinel_table(p)
     if len(s):
@@ -347,8 +359,26 @@ def stage_export(key) -> None:
                 unsafe_allow_html=True)
     st.write(f"**Input file:** {pv['input_name']}  \n**Input SHA-256:** `{pv['input_sha256']}`  \n**Model SHA-256:** "
              f"`{pv['model_sha256'] or 'not loaded (file skipped before inference)'}`  \n**Created (UTC):** {pv['created_utc']}")
-    st.write("**Decisions applied:**")
-    st.json(pv["decisions"])
+    st.subheader("Decisions applied")
+    ds = H.decisions_summary(res)
+    st.caption(f"{ds['n_choices']} explicit user choice(s) recorded. Nothing below was assigned silently." if ds["n_choices"]
+               else "No explicit user choices were needed: every mapping and unit was accepted automatically by the safety rules.")
+    st.markdown("**Curve mapping**")
+    show_table(ds["mapping"])
+    st.markdown("**Unit conversions**")
+    show_table(ds["units"])
+    st.markdown("**Sentinel reviews**")
+    if len(ds["sentinel_reviews"]):
+        show_table(ds["sentinel_reviews"])
+    else:
+        st.caption("No sentinel reviews were required.")
+    if len(ds["sentinel_automatic"]):
+        st.caption("Sentinel values handled automatically (physically impossible NULL markers):")
+        show_table(ds["sentinel_automatic"])
+    if ds["excluded"]:
+        st.caption("Features you chose to exclude: " + ", ".join(ds["excluded"]))
+    with st.expander("Raw decisions JSON (exactly as recorded in run_manifest.json)"):
+        st.json(pv["decisions"])
     st.write("**Software:** " + ", ".join(f"{k} {v}" for k, v in pv["software"].items()))
     st.caption(pv["statements"]["disclaimer"])
     if res.vote_share_columns:

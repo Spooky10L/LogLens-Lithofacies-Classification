@@ -119,7 +119,10 @@ def test_alias_decision_goes_through_decisions_py_and_then_prediction_is_possibl
     assert not at.button(key="v2_run").disabled
     cand = next(d.value for d in at.dataframe if "proposed feature" in d.value.columns)
     row = cand[cand["mnemonic"] == "ILD"].iloc[0]
-    assert row["mapping class"] == "verified_alias" and row["declared unit"] == "ohm.m" and "description_supports" in row["evidence passed"]
+    assert row["mapping class"] == "verified_alias" and row["declared unit"] == "ohm.m" and "description" in row["evidence passed"] and "_" not in row["evidence passed"]   # concise labels in the table
+    assert row["evidence"].endswith("passed")                                           # full tokens remain in the details view:
+    full = " ".join(md for _, md in H.candidate_details(inspection.inspect_las(data).prepared.mapping.features["RDEP"]))
+    assert "description_supports" in full
 
 
 def test_contradictory_or_unsupported_units_stay_blocked(no_model):
@@ -511,3 +514,40 @@ def test_unit_labels_are_readable_but_values_stay_exact():
     assert H.unit_label("G/CM3") == "g/cm³" and H.unit_label("KG/M3") == "kg/m³" and H.unit_label(None).startswith("—")
     d = H.build_decisions_dict({}, {"CALI": "MM"}, {}, [])
     assert d["unit_confirmations"] == {"CALI": "MM"} and Decisions.from_dict(d).unit_confirmations == {"CALI": "MM"}   # exact key, not the label
+
+
+# ======================= final polish: presentation-only helpers =======================
+def test_qc_tables_are_concise_and_details_are_available(no_model):
+    ins = inspection.inspect_las(six_file())
+    p = ins.prepared
+    assert len(H.usability_table(p).columns) <= 8 and len(H.unit_table(p).columns) <= 9      # fits the page width
+    full = H.usability_table_full(p)
+    assert {"sentinel unavailable", "unit unusable", "not mapped"} <= set(full.columns)
+    # concise totals equal the itemised counts: nothing is lost by the summary
+    conc = H.usability_table(p).set_index("feature")["rows excluded by QC"]
+    assert (conc == full.set_index("feature").drop(columns="reasons").sum(axis=1)).all()
+    assert H.evidence_label("description_supports") == "description"
+
+
+def test_decisions_summary_is_a_readable_view_of_the_recorded_decisions():
+    data = alias_file()
+    dec = H.build_decisions_dict({"RDEP": "ILD"}, {}, {}, [])
+    ins = inspection.inspect_las(data, decisions=dec)
+
+    class R:
+        prepared, decisions = ins.prepared, ins.decisions
+    ds = H.decisions_summary(R)
+    assert ds["n_choices"] == 1 and list(ds["mapping"]["feature"]) == FEATURES
+    row = ds["mapping"].set_index("feature").loc["RDEP"]
+    assert row["curve"] == "ILD" and row["mapping class"] == "verified_alias"
+    assert list(ds["units"]["feature"]) == FEATURES and R.decisions.to_dict()["mapping_choices"] == {"RDEP": "ILD"}
+
+
+def test_well_log_figure_headers_and_scale_notes():
+    t = _fake_table(200)
+    t["row_status"] = "predicted"
+    fig, _ = H.well_log_figure(t, [30000, 65000])
+    heads = " ".join(str(a.text) for a in fig.layout.annotations)
+    assert "<b>RDEP</b><br>Ω·m" in heads and "PREDICTED" in heads
+    assert "log scale" in fig.layout.xaxis4.title.text and "reversed scale" in fig.layout.xaxis3.title.text
+    assert list(fig.layout.yaxis.range)[0] > list(fig.layout.yaxis.range)[1]                   # depth still increases downwards

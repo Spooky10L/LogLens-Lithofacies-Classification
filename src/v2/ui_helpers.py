@@ -126,18 +126,51 @@ def rule_explanation(prepared) -> str:
 
 
 # ---------------------------------------------------------------- stage 2 tables
+def _short(text, n: int = 44) -> str:
+    text = str(text)
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+def evidence_label(token: str) -> str:
+    """Short human label for an evidence check name (DISPLAY ONLY; the full token is kept in the details view)."""
+    short = {"mnemonic_in_approved_list": "name", "unit_recognised": "unit", "description_supports": "description",
+             "description_has_no_contradiction": "no conflict"}
+    return short.get(token, token.replace("_supports", "").replace("_", " "))
+
+
 def candidate_table(feature_mapping) -> pd.DataFrame:
+    """Concise one-line-per-candidate table (fits the page width). Full evidence text: candidate_details()."""
     rows = []
     for c in feature_mapping.candidates:
         passed = [k for k, v in c.evidence.items() if v]
-        rows.append({"mnemonic": c.mnemonic, "description": c.description or "(none)", "declared unit": c.unit or "(none)",
+        rows.append({"mnemonic": c.mnemonic, "description": _short(c.description or "(none)"), "declared unit": c.unit or "(none)",
                      "proposed feature": feature_mapping.feature, "mapping class": c.mapping_class,
-                     "evidence passed": ", ".join(passed) or "-", "evidence missing": ", ".join(c.missing_evidence) or "-",
-                     "conflicts": ", ".join(c.conflicts) or "-"})
+                     "evidence passed": ", ".join(evidence_label(k) for k in passed) or "-",
+                     "evidence": f"{len(passed)} of {len(c.evidence)} passed",
+                     "missing / conflicts": f"{len(c.missing_evidence)} / {len(c.conflicts)}"})
     return pd.DataFrame(rows)
 
 
+def candidate_details(feature_mapping) -> list[tuple[str, str]]:
+    """(title, markdown) per candidate with the complete, untruncated evidence (for an expander)."""
+    out = []
+    for c in feature_mapping.candidates:
+        passed = [k for k, v in c.evidence.items() if v]
+        lines = [f"- **Description:** {c.description or '(none)'}", f"- **Declared unit:** {c.unit or '(none)'}",
+                 f"- **Mapping class:** `{c.mapping_class}`",
+                 f"- **Evidence passed:** {', '.join(f'`{k}`' for k in passed) or '-'}",
+                 f"- **Evidence missing:** {', '.join(f'`{k}`' for k in c.missing_evidence) or '-'}",
+                 f"- **Conflicts:** {', '.join(f'`{k}`' for k in c.conflicts) or '-'}"]
+        out.append((f"{c.mnemonic} -> {feature_mapping.feature}", "\n".join(lines)))
+    return out
+
+
+_EXCLUSION_COLS = ["sentinel_unavailable", "curve_blocked_sentinel_review", "curve_unit_unusable", "conversion_invalid",
+                   "nonpositive_removed", "curve_not_mapped"]
+
+
 def usability_table(prepared) -> pd.DataFrame:
+    """Concise per-feature table. The itemised row counts are in usability_table_full() (expander)."""
     rec = prepared.qc.reconciliation
     n = int(rec["n_rows"].iloc[0]) if len(rec) else 0
     rows = []
@@ -145,22 +178,46 @@ def usability_table(prepared) -> pd.DataFrame:
         c = rec.loc[r.feature]
         pct = lambda k: round(100 * int(c[k]) / n, 2) if n else 0.0
         rows.append({"feature": r.feature, "curve": r.mnemonic or "-", "usable": "yes" if r.usable else "no",
-                     "valid %": pct("valid"), "missing %": pct("raw_missing"), "sentinel unavailable (rows)": int(c["sentinel_unavailable"]),
-                     "blocked by sentinel review (rows)": int(c["curve_blocked_sentinel_review"]),
-                     "unit unusable (rows)": int(c["curve_unit_unusable"]), "conversion invalid (rows)": int(c["conversion_invalid"]),
-                     "non-positive removed (rows)": int(c["nonpositive_removed"]), "not mapped (rows)": int(c["curve_not_mapped"]),
-                     "reasons": "; ".join(r.reason_codes) or "-"})
+                     "valid %": pct("valid"), "missing %": pct("raw_missing"),
+                     "rows excluded by QC": int(sum(int(c[k]) for k in _EXCLUSION_COLS)),
+                     "reasons": _short("; ".join(r.reason_codes) or "-", 48)})
+    return pd.DataFrame(rows)
+
+
+def usability_table_full(prepared) -> pd.DataFrame:
+    rec = prepared.qc.reconciliation
+    n = int(rec["n_rows"].iloc[0]) if len(rec) else 0
+    rows = []
+    for r in prepared.feature_records:
+        c = rec.loc[r.feature]
+        rows.append({"feature": r.feature, "sentinel unavailable": int(c["sentinel_unavailable"]),
+                     "blocked by sentinel review": int(c["curve_blocked_sentinel_review"]), "unit unusable": int(c["curve_unit_unusable"]),
+                     "conversion invalid": int(c["conversion_invalid"]), "non-positive removed": int(c["nonpositive_removed"]),
+                     "not mapped": int(c["curve_not_mapped"]), "reasons": "; ".join(r.reason_codes) or "-"})
     return pd.DataFrame(rows)
 
 
 def unit_table(prepared) -> pd.DataFrame:
+    """Concise unit/conversion table; long notes and the user-supplied unit are in unit_notes() (expander)."""
     rows = []
     for d in prepared.normalized.decisions:
         rows.append({"feature": d.feature, "curve": d.source_mnemonic or "-", "declared unit": d.raw_unit or "(none)",
-                     "status": d.status, "rule": d.formula or "-", "factor": d.factor, "user-supplied unit": d.user_confirmed_unit or "-",
-                     "valid in": d.n_input_valid, "valid out": d.n_output_valid, "set to NaN": d.n_set_nan,
-                     "notes": " | ".join(d.notes + d.warnings) or d.reason or "-"})
+                     "status": d.status, "rule": _short(d.formula or "-", 34), "valid in": d.n_input_valid,
+                     "valid out": d.n_output_valid, "set to NaN": d.n_set_nan,
+                     "notes": "see details" if (d.notes or d.warnings or d.reason or d.user_confirmed_unit) else "-"})
     return pd.DataFrame(rows)
+
+
+def unit_notes(prepared) -> list[tuple[str, str]]:
+    out = []
+    for d in prepared.normalized.decisions:
+        notes = d.notes + d.warnings + ([d.reason] if d.reason else [])
+        if not (notes or d.user_confirmed_unit or d.factor is not None):
+            continue
+        lines = [f"- **Rule:** {d.formula or '-'}" + (f" (factor {d.factor})" if d.factor is not None else ""),
+                 f"- **User-supplied unit:** {d.user_confirmed_unit or '-'}"] + [f"- {x}" for x in notes]
+        out.append((f"{d.feature} ({d.source_mnemonic or 'not mapped'}, declared {d.raw_unit or 'no unit'})", "\n".join(lines)))
+    return out
 
 
 def distribution_table(prepared) -> pd.DataFrame:
@@ -170,8 +227,8 @@ def distribution_table(prepared) -> pd.DataFrame:
         rows.append({"feature": d["feature"], "unit": d["unit"], "reference P1": d["p01"] if used else None,
                      "reference P99": d["p99"] if used else None, "valid samples": d["n_valid"], "outside (n)": d["n_outside"],
                      "outside %": round(100 * d["fraction_outside"], 2),
-                     "provisional criterion": (f">= {int(100 * d['criterion_fraction'])} % outside and >= {d['criterion_min_samples']} samples"
-                                               if used else "not evaluated (feature unavailable)"),
+                     "provisional criterion": (f">= {int(100 * d['criterion_fraction'])} % outside (min {d['criterion_min_samples']})"
+                                               if used else "not evaluated"),
                      "warning": "CROSSED" if d["warning_crossed"] else ("no" if used else "n/a")})
     return pd.DataFrame(rows)
 
@@ -218,7 +275,7 @@ def support_histogram(table: pd.DataFrame) -> pd.DataFrame:
     vc = table["n_usable_measurements"].value_counts().reindex(range(0, 7), fill_value=0)
     n = max(len(table), 1)
     return pd.DataFrame({"usable measurements at the depth": vc.index, "rows": vc.values, "share %": (100 * vc.values / n).round(2),
-                         "prediction": ["none (not predicted)" if i == 0 else "predicted" for i in vc.index]})
+                         "prediction": ["none" if i == 0 else "predicted" for i in vc.index]})
 
 
 def support_accounting(table: pd.DataFrame) -> dict:
@@ -265,9 +322,11 @@ TRACKS = [("input_GR", "GR · gAPI", "#7bd88f", {}), ("input_RHOB", "RHOB · g/c
           ("input_NPHI", "NPHI · v/v", "#5aa9ff", {"autorange": "reversed"}),          # neutron: increases to the left
           ("input_RDEP", "RDEP · Ω·m", "#f2a93b", {"type": "log"}),
           ("input_DTC", "DTC · µs/ft", "#c792ea", {}), ("input_CALI", "CALI · in", "#9aa7b4", {})]
+# Two-line track headers and a bottom axis title that states the scale (DISPLAY ONLY).
+TRACK_SCALE_NOTE = {"input_NPHI": "reversed scale", "input_RDEP": "log scale"}
 
 
-def well_log_figure(table: pd.DataFrame, classes: list[int], max_points: int = PLOT_MAX_POINTS, height: int = 820):
+def well_log_figure(table: pd.DataFrame, classes: list[int], max_points: int = PLOT_MAX_POINTS, height: int = 900):
     """Depth-aligned tracks of the NORMALISED model inputs plus the predicted lithofacies. Returns (figure, info).
 
     Missing values are NaN and drawn as gaps (connectgaps=False). SVG traces only (WebGL does not render in
@@ -277,9 +336,12 @@ def well_log_figure(table: pd.DataFrame, classes: list[int], max_points: int = P
     s = downsample_for_plot(t, max_points)
     depth = s["depth"]
     unit = (table["depth_unit"].dropna().iloc[0] if table["depth_unit"].notna().any() and table["depth_unit"].iloc[0] else "depth unit not declared")
-    titles = [x[1] for x in TRACKS] + ["PREDICTED", "INPUT SUPPORT"]
-    fig = make_subplots(rows=1, cols=len(TRACKS) + 2, shared_yaxes=True, horizontal_spacing=0.006,
-                        column_widths=[1] * len(TRACKS) + [0.6, 0.45], subplot_titles=titles)
+    def head(title: str) -> str:
+        name, _, unit_ = title.partition(" · ")
+        return f"<b>{name}</b><br>{unit_}"
+    titles = [head(x[1]) for x in TRACKS] + ["<b>PREDICTED</b><br>lithofacies", "<b>INPUT</b><br>support"]
+    fig = make_subplots(rows=1, cols=len(TRACKS) + 2, shared_yaxes=True, horizontal_spacing=0.008,
+                        column_widths=[1] * len(TRACKS) + [0.55, 0.4], subplot_titles=titles)
     for i, (col, title, colour, axis) in enumerate(TRACKS, start=1):
         has = s[col].notna().any() if col in s else False
         if has:
@@ -290,8 +352,11 @@ def well_log_figure(table: pd.DataFrame, classes: list[int], max_points: int = P
         else:
             fig.add_annotation(text="no data", xref=f"x{i if i > 1 else ''} domain", yref="y domain", x=0.5, y=0.5, showarrow=False,
                                font=dict(color="#8b98a5", size=11))
+        note = TRACK_SCALE_NOTE.get(col)
         fig.update_xaxes(row=1, col=i, showgrid=True, gridcolor=GRID, showline=True, linecolor=GRID, mirror=True,
-                         ticks="outside", tickfont=dict(size=10), **axis)
+                         ticks="outside", tickfont=dict(size=10), nticks=4,
+                         title_text=f"{title.partition(' · ')[2]}" + (f" ({note})" if note else ""), title_font=dict(size=11, color=colour),
+                         title_standoff=6, **axis)
     code_pos = {c: i for i, c in enumerate(classes)}
     idx = s["pred_code"].map(lambda c: code_pos.get(int(c), np.nan) if pd.notna(c) else np.nan).to_numpy(dtype=float)
     z = np.repeat((idx + 0.5)[:, None], 2, axis=1)
@@ -303,8 +368,9 @@ def well_log_figure(table: pd.DataFrame, classes: list[int], max_points: int = P
     fig.add_trace(go.Heatmap(z=sup, x=[0, 1], y=depth, zmin=0, zmax=6, showscale=False,
                              colorscale=[[0, "#8c2f39"], [1 / 6, "#b5651d"], [2 / 6, "#caa84a"], [1, "#3fb27f"]],
                              hovertemplate="usable measurements: %{z}<br>depth %{y:.2f}<extra></extra>"), row=1, col=k + 1)
-    for c in (k, k + 1):
-        fig.update_xaxes(row=1, col=c, range=[-0.5, 1.5], showticklabels=False, showgrid=False, showline=True, linecolor=GRID, mirror=True)
+    for c, lab in ((k, "class"), (k + 1, "0-6 inputs")):
+        fig.update_xaxes(row=1, col=c, range=[-0.5, 1.5], showticklabels=False, showgrid=False, showline=True, linecolor=GRID, mirror=True,
+                         title_text=lab, title_font=dict(size=11, color=TEXT), title_standoff=6)
     for code in classes:                                                # legend in the model's class order
         nm = LITHOLOGY_NAMES[code]
         fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=nm,
@@ -318,10 +384,12 @@ def well_log_figure(table: pd.DataFrame, classes: list[int], max_points: int = P
     for a in fig.layout.annotations:
         if a.text in titles:
             a.font = dict(size=12, color=TEXT)
-            a.y = a.y + 0.012
+            a.y = a.y + 0.004
     fig.update_layout(height=height, template="plotly_dark", paper_bgcolor=BG, plot_bgcolor=PANEL,
-                      margin=dict(t=60, b=110, l=70, r=15), font=dict(color=TEXT, size=11),
-                      legend=dict(orientation="h", y=-0.07, x=0.0, bgcolor="rgba(0,0,0,0)"), hovermode="closest")
+                      margin=dict(t=95, b=170, l=80, r=15), font=dict(color=TEXT, size=11),
+                      legend=dict(orientation="h", yanchor="top", y=-0.115, xanchor="left", x=0.0, entrywidth=105, entrywidthmode="pixels",
+                                  font=dict(size=12), title=dict(text="Predicted lithofacies:  ", font=dict(size=12)),
+                                  bgcolor="rgba(0,0,0,0)"), hovermode="closest")
     return fig, {"n_total": int(len(table)), "n_plotted": int(len(s)), "downsampled": bool(len(s) < len(t))}
 
 
@@ -348,6 +416,28 @@ def provenance(res, files: dict) -> dict:
             "software": man["software"], "created_utc": man["created_utc"], "decisions": man["decisions_applied"],
             "statements": man["statements"], "sizes": {k: len(v) for k, v in files.items()},
             "export_hashes": {k: v.get("sha256") for k, v in man["exports"].items() if isinstance(v, dict)}}
+
+
+def decisions_summary(res) -> dict:
+    """Readable summary of every decision that shaped the run (DISPLAY ONLY; the raw decisions JSON stays in provenance)."""
+    p, dec = res.prepared, res.decisions
+    mapping = pd.DataFrame([{"feature": r.feature, "curve": r.mnemonic or "-", "mapping class": r.mapping_class or "-",
+                             "how it was chosen": r.mapping_source or "-", "confirmation": r.confirmation or "-",
+                             "usable": "yes" if r.usable else "no"} for r in p.feature_records])
+    units = pd.DataFrame([{"feature": d.feature, "curve": d.source_mnemonic or "-", "declared unit": d.raw_unit or "(none)",
+                           "unit you supplied": unit_label(d.user_confirmed_unit) if d.user_confirmed_unit else "-",
+                           "conversion": d.formula or "-", "status": d.status} for d in p.normalized.decisions])
+    s = sentinel_table(p)
+    reviews = []
+    for curve, choice in dec.sentinel_reviews.items():
+        sub = s[s["curve"] == curve] if len(s) else s
+        reviews.append({"curve": curve, "your decision": SENTINEL_LABELS.get(choice, choice),
+                        "samples flagged": int(sub["n_samples"].sum()) if len(sub) else 0})
+    auto = (s[~s["curve"].isin(dec.sentinel_reviews)][["curve", "sentinel", "n_samples", "class", "action"]]
+            if len(s) else pd.DataFrame(columns=["curve", "sentinel", "n_samples", "class", "action"]))
+    return {"mapping": mapping, "units": units, "sentinel_reviews": pd.DataFrame(reviews),
+            "sentinel_automatic": auto.reset_index(drop=True), "excluded": list(dec.exclude_features),
+            "n_choices": len(dec.mapping_choices) + len(dec.unit_confirmations) + len(dec.sentinel_reviews) + len(dec.exclude_features)}
 
 
 def result_banner(res) -> tuple[str, str]:
