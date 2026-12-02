@@ -10,6 +10,7 @@ from streamlit.testing.v1 import AppTest
 
 from src.force_v1 import FEATURES, LITHOLOGY_NAMES
 from src.v2 import export, inspection
+from src.v2 import model_source as MS
 from src.v2 import model_store as ms
 from src.v2 import predict as P
 from src.v2 import ui_helpers as H
@@ -69,6 +70,16 @@ def no_model(monkeypatch):
         raise AssertionError("the model must not be loaded here")
     monkeypatch.setattr(P, "load_trusted_pipeline", boom)
     monkeypatch.setattr(ms, "load_trusted_pipeline", boom)
+    monkeypatch.setattr(MS, "load_trusted_pipeline", boom)
+
+
+@pytest.fixture(autouse=True)
+def fresh_model_cache():
+    """app_v2 keeps the verified model in st.cache_resource (once per process); every test must start without it."""
+    import streamlit as st
+    st.cache_resource.clear()
+    yield
+    st.cache_resource.clear()
 
 
 # ======================= 1-3: start, inspection API, no model =======================
@@ -186,7 +197,7 @@ def test_prediction_calls_predict_las_after_the_model_is_verified(monkeypatch):
     def loader(*a, **k):
         events.append("verified_and_loaded")
         return ms.TrustedModel(pipeline=Spy(trusted.pipeline), manifest=trusted.manifest, sha256=trusted.sha256)
-    monkeypatch.setattr(P, "load_trusted_pipeline", loader)
+    monkeypatch.setattr(MS, "load_trusted_pipeline", loader)                              # the dashboard obtains the model via model_source
     real = P.predict_las
     monkeypatch.setattr(P, "predict_las", lambda *a, **k: (calls.append(k), real(*a, **k))[1])
     at = launch(six_file())
@@ -200,10 +211,28 @@ def test_prediction_calls_predict_las_after_the_model_is_verified(monkeypatch):
 
 
 def test_a_model_that_fails_its_checks_gives_a_clear_error_and_no_result(monkeypatch):
-    monkeypatch.setattr(P, "load_trusted_pipeline", lambda *a, **k: (_ for _ in ()).throw(ms.ModelIntegrityError("SHA-256 mismatch")))
+    monkeypatch.setattr(MS, "load_trusted_pipeline", lambda *a, **k: (_ for _ in ()).throw(ms.ModelContentMismatchError("SHA-256 mismatch")))
     at = launch(six_file())
     at.button(key="v2_run").click().run()
-    assert any("failed its integrity" in e.value and "nothing was predicted" in e.value for e in at.error)
+    # the local copy is rejected; the cloud fallback is then unavailable (no HF_READ_TOKEN secret in the test) and the reason is shown
+    assert any("integrity checks" in e.value and "SHA-256 mismatch" in e.value and "nothing was predicted" in e.value for e in at.error)
+    assert "v2_result" not in at.session_state
+
+
+def test_a_deterministic_integrity_error_is_reported_as_is_without_a_cloud_attempt(monkeypatch):
+    monkeypatch.setattr(MS, "load_trusted_pipeline", lambda *a, **k: (_ for _ in ()).throw(ms.ModelIntegrityError("manifest is for x, not y")))
+    at = launch(six_file())
+    at.button(key="v2_run").click().run()
+    assert any("manifest is for x, not y" in e.value for e in at.error)
+    assert not any("HF_READ_TOKEN" in e.value for e in at.error)             # no cloud fallback, no secret requested
+    assert "v2_result" not in at.session_state
+
+
+def test_a_model_that_cannot_run_here_keeps_the_original_compatibility_message(monkeypatch):
+    monkeypatch.setattr(MS, "load_trusted_pipeline", lambda *a, **k: (_ for _ in ()).throw(ms.ModelCompatibilityError("scikit-learn 9.9")))
+    at = launch(six_file())
+    at.button(key="v2_run").click().run()
+    assert any("failed its integrity/compatibility checks" in e.value and "scikit-learn 9.9" in e.value for e in at.error)
     assert "v2_result" not in at.session_state
 
 
@@ -551,3 +580,131 @@ def test_well_log_figure_headers_and_scale_notes():
     assert "<b>RDEP</b><br>Ω·m" in heads and "PREDICTED" in heads
     assert "log scale" in fig.layout.xaxis4.title.text and "reversed scale" in fig.layout.xaxis3.title.text
     assert list(fig.layout.yaxis.range)[0] > list(fig.layout.yaxis.range)[1]                   # depth still increases downwards
+
+
+# ======================= on-demand cloud model retrieval (mocked; no token, no network) =======================
+import gzip as _gzip   # noqa: E402
+import hashlib as _hashlib   # noqa: E402
+import json as _json   # noqa: E402
+
+HF_TOKEN = "hf_FAKE_TEST_TOKEN_0123456789abcdef"                                          # not a real credential
+FAKE_MODEL_BYTES = b"approved-model-bytes-" * 5000
+
+
+class _Downloader:
+    def __init__(self, gz_path, error=None):
+        self.gz_path, self.error, self.calls = gz_path, error, []
+
+    def __call__(self, **kw):
+        self.calls.append(kw)
+        if self.error is not None:
+            raise self.error
+        return str(self.gz_path)
+
+
+@pytest.fixture
+def cloud_env(tmp_path, monkeypatch):
+    """The dashboard's default model location is redirected to an EMPTY temp folder with a matching fake manifest."""
+    root = tmp_path / "models"
+    (root / "v1").mkdir(parents=True)
+    inst = ms._installed_versions()
+    man = {"schema": ms.MANIFEST_SCHEMA, "model_file": "random_forest_pipeline.joblib", "features": FEATURES,
+           "sha256": _hashlib.sha256(FAKE_MODEL_BYTES).hexdigest(), "size_bytes": len(FAKE_MODEL_BYTES),
+           "required": {"sklearn": inst["sklearn"], "numpy_major": inst["numpy"].split(".")[0]},
+           "trained_with": {"pandas": inst["pandas"]}, "classes": [], "n_expanded_features": 0}
+    (root / "v1" / "model_manifest.json").write_text(_json.dumps(man))
+    gz = tmp_path / "dl" / "random_forest_pipeline.joblib.gz"
+    gz.parent.mkdir()
+    gz.write_bytes(_gzip.compress(FAKE_MODEL_BYTES))
+    model_path = root / "v1" / "random_forest_pipeline.joblib"
+    monkeypatch.setattr(ms, "DEFAULT_MODEL", model_path)
+    monkeypatch.setattr(ms, "DEFAULT_MANIFEST", root / "v1" / "model_manifest.json")
+    monkeypatch.setattr(ms, "DEFAULT_MODELS_ROOT", root)
+    dl = _Downloader(gz)
+    monkeypatch.setattr(MS, "_default_downloader", lambda: dl)
+    return {"model_path": model_path, "dl": dl, "gz": gz}
+
+
+def launch_cloud(data, secrets=None):
+    at = AppTest.from_file(APP, default_timeout=120)
+    for k, v in (secrets or {}).items():
+        at.secrets[k] = v
+    at.run()
+    at.file_uploader[0].upload("well.las", data)
+    at.run()
+    return at
+
+
+def shown(at):
+    """Everything the page renders as text, tables included."""
+    return texts(at) + "\n".join(d.value.to_csv() for d in at.dataframe) + str(at.exception)
+
+
+def test_nothing_is_fetched_at_startup_upload_or_qc(cloud_env, monkeypatch):
+    calls = []
+    monkeypatch.setattr(MS, "acquire_trusted_model", lambda *a, **k: calls.append(1))
+    at = launch_cloud(six_file(), {"HF_READ_TOKEN": HF_TOKEN})
+    assert not at.exception and not calls and cloud_env["dl"].calls == [] and not cloud_env["model_path"].exists()
+    assert not at.button(key="v2_run").disabled and HF_TOKEN not in shown(at)
+
+
+def test_missing_secret_shows_a_clear_error_and_downloads_nothing(cloud_env):
+    at = launch_cloud(six_file())                                                        # no secrets at all
+    at.button(key="v2_run").click().run()
+    assert not at.exception and cloud_env["dl"].calls == [] and "v2_result" not in at.session_state
+    assert any("HF_READ_TOKEN" in e.value and "could not be retrieved" in e.value and "nothing was predicted" in e.value for e in at.error)
+    assert not cloud_env["model_path"].exists()
+
+
+def test_download_failure_is_reported_without_leaking_the_token(cloud_env):
+    cloud_env["dl"].error = RuntimeError(f"401 Unauthorized; Authorization: Bearer {HF_TOKEN}")
+    at = launch_cloud(six_file(), {"HF_READ_TOKEN": HF_TOKEN})
+    at.button(key="v2_run").click().run()
+    assert not at.exception and "v2_result" not in at.session_state and len(cloud_env["dl"].calls) == 1
+    assert any("RuntimeError" in e.value and "nothing was predicted" in e.value for e in at.error)
+    assert HF_TOKEN not in shown(at) and "Bearer" not in shown(at)
+
+
+def test_a_wrong_downloaded_model_is_rejected_and_not_installed(cloud_env):
+    cloud_env["gz"].write_bytes(_gzip.compress(b"not the approved model"))
+    at = launch_cloud(six_file(), {"HF_READ_TOKEN": HF_TOKEN})
+    at.button(key="v2_run").click().run()
+    assert not at.exception and "v2_result" not in at.session_state
+    assert any("failed its integrity" in e.value and "NOT installed" in e.value for e in at.error)
+    assert not cloud_env["model_path"].exists() and HF_TOKEN not in shown(at)
+
+
+@needs_model
+def test_cloud_model_is_downloaded_on_click_passed_to_predict_las_and_cached(cloud_env, monkeypatch):
+    real_trusted = ms.load_trusted_pipeline()                                           # the real, already-verified local model
+    loads = []
+
+    def loader(model_path, manifest_path, models_root):
+        loads.append(Path(model_path).is_file())                                         # the verified file was installed first
+        if not Path(model_path).is_file():
+            raise ms.ModelIntegrityError("model file not found")
+        return real_trusted
+    monkeypatch.setattr(MS, "load_trusted_pipeline", loader)
+    seen = []
+    real_predict = P.predict_las
+    monkeypatch.setattr(P, "predict_las", lambda *a, **k: (seen.append(k.get("model")), real_predict(*a, **k))[1])
+
+    dl = cloud_env["dl"]
+    dl.error = ConnectionError("offline")                                                # first attempt fails ...
+    at = launch_cloud(six_file(), {"HF_READ_TOKEN": HF_TOKEN})
+    assert dl.calls == [] and seen == []                                                 # nothing before the click
+    at.button(key="v2_run").click().run()
+    assert len(dl.calls) == 1 and "v2_result" not in at.session_state and seen == []
+    dl.error = None                                                                      # ... errors are not cached: retry works
+    at.button(key="v2_run").click().run()
+    assert not at.exception and len(dl.calls) == 2 and seen == [real_trusted]
+    assert dl.calls[1] == {"repo_id": "wsswswsss/loglens-model-artifacts", "filename": "random_forest_pipeline.joblib.gz",
+                           "revision": "3b789c137989082eb89f880d617e9117ea561d12", "repo_type": "model", "token": HF_TOKEN}
+    assert cloud_env["model_path"].read_bytes() == FAKE_MODEL_BYTES                      # installed by the real install_model
+    res = at.session_state["v2_result"]["res"]
+    assert res.status == "predicted" and res.model_sha256 == real_trusted.sha256
+    at.button(key="v2_run").click().run()                                                # same process: cached, no new retrieval
+    assert len(dl.calls) == 2 and loads.count(True) == 1 and seen == [real_trusted, real_trusted]
+    assert HF_TOKEN not in shown(at)
+    files = at.session_state["v2_result"]["files"]
+    assert all(HF_TOKEN.encode() not in b for b in files.values())                        # no export or provenance file carries it

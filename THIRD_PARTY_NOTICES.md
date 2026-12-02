@@ -18,7 +18,7 @@ Nothing in this file is legal advice.
 
 ## 2. The trained model file
 
-`random_forest_pipeline.joblib` (SHA-256 `042d926c26ef2fa1c57edd251abfd0479d285bab2f51a36164472ddfdde124b3`) is a model **derived from the FORCE 2020 dataset** and is distributed separately from this repository. Keep the dataset attribution in section 1 with any redistribution of the model.
+`random_forest_pipeline.joblib` (SHA-256 `042d926c26ef2fa1c57edd251abfd0479d285bab2f51a36164472ddfdde124b3`) is a model **derived from the FORCE 2020 dataset**. It is not included in this repository and is not publicly distributed; the project owner keeps a copy in a private Hugging Face repository so that the hosted dashboard can retrieve it. Keep the dataset attribution in section 1 with any redistribution of the model.
 **No separate licence has been chosen for the model file yet; this is an open decision for the repository owner** and should be settled before a release asset is published.
 
 ## 3. Software dependencies
@@ -36,6 +36,7 @@ These are installed from their own distributions (`requirements.txt`); LogLens d
 | joblib | 1.6.0 | BSD-3-Clause |
 | lasio | 0.34 | MIT |
 | pytest | 9.2.0 | MIT |
+| huggingface_hub | 2.5.0 | Apache-2.0 |
 
 Their transitive dependencies carry their own licences, which `pip` installs with them.
 

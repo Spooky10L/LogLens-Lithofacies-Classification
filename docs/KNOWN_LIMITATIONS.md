@@ -44,7 +44,11 @@ purposes and a decision-support tool; its output does not replace petrophysical 
 ## Engineering status
 18. **Clean-install reproducibility** was tested only as described in `docs/INSTALL_AND_MODEL.md` (a fresh working tree and fresh virtual
     environment on one macOS machine, Python 3.13.7). Other operating systems and Python versions are untested.
-19. **The model is distributed separately** (about 748 MB). Until a release asset is published, a new user must obtain the file from the project owner
-    or retrain; see `docs/INSTALL_AND_MODEL.md`.
+19. **The model is not publicly distributed** (about 748 MB; not in Git, and no release asset has been published). A new user must obtain the file from the
+    project owner or retrain. A hosted (Streamlit Cloud) dashboard can instead retrieve it from a **private** Hugging Face repository, pinned to one revision,
+    on the first prediction request when no valid local model exists. That needs the project owner's read-only token as the `HF_READ_TOKEN` secret, so it is
+    not a public download route; the CLI and Python API never download anything. The download is checked against the committed SHA-256 and size before loading.
+    The project's tests use a mocked download only, memory use on a hosted server has not been measured, and a fresh server may need to download the file again.
+    See `docs/INSTALL_AND_MODEL.md` (section 5).
 20. **Vote-share digits** can differ in the last bits between runs (parallel tree summation); predicted classes do not.
 21. **Not production software.** No authentication, multi-user handling, audit database or performance guarantees; very large uploads are bounded by Streamlit's upload limit.

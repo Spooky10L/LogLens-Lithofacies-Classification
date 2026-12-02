@@ -67,7 +67,7 @@ The dashboard and the CLI share the same code; the dashboard contains no mapping
 ## Quick start
 
 Tested with **Python 3.13.7** and the exact versions pinned in `requirements.txt` (NumPy 2.5.5, pandas 3.1.1, scikit-learn 1.9.1, Streamlit 1.67.0, Plotly 7.2.0,
-Matplotlib 3.11.2, Joblib 1.6.0, lasio 0.34, pytest 9.2.0). Full guide: [Installation and model acquisition](docs/INSTALL_AND_MODEL.md).
+Matplotlib 3.11.2, Joblib 1.6.0, lasio 0.34, pytest 9.2.0, huggingface_hub 2.5.0). `huggingface_hub` is installed with everything else; it is only *used* by the dashboard's on-demand cloud model download, which runs only when no local model is installed and a read-only `HF_READ_TOKEN` secret is set. Full guide: [Installation and model acquisition](docs/INSTALL_AND_MODEL.md).
 
 ```bash
 git clone https://github.com/Spooky10L/LogLens-Lithofacies-Classification LogLens_AI
@@ -91,7 +91,7 @@ python -m src.v2.model_store --install path/to/random_forest_pipeline.joblib
 python -m src.v2.model_store --verify
 ```
 
-**Not yet tested:** no release asset has been published, so a real release download has not been tested, and a real `git clone` from GitHub has not been tested either (see [Installation and model acquisition](docs/INSTALL_AND_MODEL.md) for exactly what was tested).
+**Not yet tested:** no release asset has been published, so a real release download has not been tested, and a real `git clone` from GitHub has not been tested either (see [Installation and model acquisition](docs/INSTALL_AND_MODEL.md) for exactly what was tested). The private Hugging Face route used by the hosted dashboard is tested with a mocked download only.
 
 Then predict, or open the dashboard:
 

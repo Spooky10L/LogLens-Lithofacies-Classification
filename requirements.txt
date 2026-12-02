@@ -9,3 +9,5 @@ joblib==1.6.0
 pytest==9.2.0
 # LAS reader for v2 (src/v2/las_io.py) and the earlier prototype pipeline. v1 training keeps its own regular-expression reader.
 lasio==0.34
+# On-demand download of the frozen model from a private Hugging Face repository (src/v2/model_source.py; used by app_v2.py).
+huggingface_hub==2.5.0

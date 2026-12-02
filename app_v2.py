@@ -6,8 +6,8 @@ Launch (from LogLens_AI/, project venv active):
 This file is a PRESENTATION layer. It contains no curve mapping, unit conversion, sentinel screening, QC or model code.
 Every real operation is delegated to the approved v2 interfaces:
     inspection.inspect_las  ->  decisions.Decisions  ->  predict.predict_las  ->  export.build_run_files
-The v1 dashboard (app.py) is untouched. The model is NOT loaded when the app opens or while inspecting; it is loaded (and its
-SHA-256 verified) inside predict_las only after the file is prepared and every mandatory decision is resolved.
+The v1 dashboard (app.py) is untouched. The model is NOT loaded when the app opens or while inspecting; it is obtained (an installed local copy, else a pinned download
+from the private Hugging Face repository) and verified only when the user presses "Run prediction", then handed to predict_las.
 """
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from src.v2 import ui_helpers as H  # noqa: E402
 from src.v2.curve_mapping import MappingError  # noqa: E402
 from src.v2.decisions import Decisions, DecisionsError  # noqa: E402
 from src.v2.las_io import LasReadError  # noqa: E402
+from src.v2 import model_source  # noqa: E402
 from src.v2.model_store import ModelStoreError  # noqa: E402
 from src.v2.units import RULES  # noqa: E402
 
@@ -253,14 +254,27 @@ def stage_qc(base_out, cur_out, fp, dec) -> None:
 
 
 # ------------------------------------------------------------------ stage 3
-def run_prediction(fp, data: bytes, dec: dict, key: str) -> None:
+@st.cache_resource(show_spinner=False)
+def get_trusted_model():
+    """Verified frozen model, obtained once per app process: installed local copy first, else the pinned private download.
+
+    Only ever called from run_prediction (the user pressed the button). Exceptions are not cached, so a failure can be retried.
+    """
+    return model_source.acquire_trusted_model(st.secrets)
+
+
+def run_prediction(fp, data: bytes, dec: dict, key: str, needs_model: bool = True) -> None:
     try:
-        with st.spinner("Preparing the file, verifying the model checksum and predicting..."):
+        with st.spinner("Preparing the file and obtaining the verified model (the first run on a fresh server downloads it)..."
+                        if needs_model else "Preparing the file..."):
+            trusted = get_trusted_model() if needs_model else None          # a skipped-file report never loads the model
             res = predict_mod.predict_las(data, source_name=fp["name"], decisions=Decisions.from_dict(dec),
-                                          include_vote_shares=True, include_inputs=True, refuse_skipped=False)
+                                          include_vote_shares=True, include_inputs=True, refuse_skipped=False, model=trusted)
             files = H.build_downloads(res)
     except predict_mod.UnresolvedDecisions as e:
         st.error(str(e))
+    except model_source.ModelRetrievalError as e:
+        st.error(f"The frozen model could not be retrieved from the cloud repository; nothing was predicted: {e}")
     except ModelStoreError as e:
         st.error(f"The frozen model could not be used (it is missing, or it failed its integrity/compatibility checks); nothing was predicted: {e}")
     except (MappingError, DecisionsError, LasReadError, ValueError) as e:
@@ -277,14 +291,15 @@ def stage_predict(fp, data, cur_out, dec, key) -> None:
     can_run = ins.can_predict_now
     skipped_only = (not ins.pending) and (not ins.prepared.ready)
     if can_run:
-        st.caption("The model is loaded (and its SHA-256 verified) only when you press the button.")
+        st.caption("The model is obtained and its SHA-256 verified only when you press the button "
+                   "(an installed copy is used if present; otherwise it is downloaded once from the private model repository).")
         if st.button("Run prediction", type="primary", key="v2_run"):
             run_prediction(fp, data, dec, key)
     elif skipped_only:
         st.error(f"SKIPPED: {ins.prepared.skip_reason_code}: {ins.prepared.skip_message}")
         st.button("Run prediction", disabled=True, key="v2_run")
         if st.button("Create skipped-file report (no predictions)", key="v2_skip_report"):
-            run_prediction(fp, data, dec, key)
+            run_prediction(fp, data, dec, key, needs_model=False)
     else:
         st.button("Run prediction", disabled=True, key="v2_run")
         st.warning("Prediction is blocked: resolve the pending decisions in Stage 2 first.")

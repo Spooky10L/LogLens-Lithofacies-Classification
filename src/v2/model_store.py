@@ -54,6 +54,11 @@ class ModelIntegrityError(ModelStoreError):
     """File is missing, outside the allowed folder, or differs from the manifest."""
 
 
+class ModelContentMismatchError(ModelIntegrityError):
+    """The installed file's size or SHA-256 differs from the manifest. Unlike a wrong path or manifest, replacing the file
+    with a verified copy CAN fix this (it is what `model_source` relies on to decide whether a re-download is worthwhile)."""
+
+
 class ModelCompatibilityError(ModelStoreError):
     """File is the right one but this environment/structure cannot run it safely."""
 
@@ -183,7 +188,7 @@ def load_trusted_pipeline(model_path: Path = DEFAULT_MODEL, manifest_path: Path 
 
     size = model_path.stat().st_size
     if size != manifest["size_bytes"]:
-        raise ModelIntegrityError(f"size {size} != manifest {manifest['size_bytes']}")
+        raise ModelContentMismatchError(f"size {size} != manifest {manifest['size_bytes']}")
 
     installed = _installed_versions()
     warns = []
@@ -199,7 +204,7 @@ def load_trusted_pipeline(model_path: Path = DEFAULT_MODEL, manifest_path: Path 
     with open(model_path, "rb") as fh:          # hash and unpickle the SAME open file
         digest = sha256_stream(fh)
         if digest != manifest["sha256"]:
-            raise ModelIntegrityError(f"SHA-256 mismatch: file {digest} != manifest {manifest['sha256']}; NOT loaded")
+            raise ModelContentMismatchError(f"SHA-256 mismatch: file {digest} != manifest {manifest['sha256']}; NOT loaded")
         fh.seek(0)
         pipe = joblib.load(fh)
 
