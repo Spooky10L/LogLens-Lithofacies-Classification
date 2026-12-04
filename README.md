@@ -1,14 +1,19 @@
 # LogLens
 
-**Machine-learning-assisted lithofacies classification from wireline logs**
+**Machine-learning-assisted lithofacies classification from wireline logs, with a reproducible workflow for unseen LAS files**
 
-LogLens classifies interpreted lithofacies from conventional wireline logs (GR, RHOB, NPHI, RDEP, DTC, CALI) using the public **FORCE 2020 well log and lithofacies dataset** (118 wells, Norwegian Sea). It combines a reproducible training and evaluation pipeline, a well-wise validation design and a Streamlit dashboard for inspecting results on depth tracks.
+LogLens classifies interpreted lithofacies from six conventional wireline logs (GR, RHOB, NPHI, RDEP, DTC, CALI). **v1.0** is a Random Forest trained and evaluated on the public
+**FORCE 2020 well log and lithofacies dataset** (118 wells, Norwegian Sea) with a well-wise validation design. **v2** (this release candidate) turns it into a usable workflow:
+upload an external LAS file, check curve identity, units and data quality, predict lithofacies at every eligible depth, and export traceable results, from a command line
+or a Streamlit dashboard. The v1 model and its results are unchanged.
 
 > **Disclaimer.** LogLens is an independent student research prototype developed for educational and research purposes. It is a machine-learning-based lithofacies classification and decision-support application, not a commercial-grade petrophysical interpretation system.
 
-## Results (LogLens v1.0)
+> **Status: v2.0 release candidate.** Not yet validated outside the Norwegian Sea benchmark. See [Known limitations](docs/KNOWN_LIMITATIONS.md) before relying on any output.
 
-Evaluated on **24 held-out wells** (286,870 labelled samples) from LogLens' own 80/20 well-wise split. These are **not** official FORCE 2020 competition scores and must not be compared with its leaderboard.
+## Results (LogLens v1.0, frozen)
+
+Evaluated on **24 held-out wells** (286,870 labelled samples) from LogLens' own 80/20 well-wise split. These are **not** official FORCE 2020 competition scores.
 
 | Model | Accuracy | Balanced accuracy | Macro-F1 | Weighted-F1 |
 |---|---|---|---|---|
@@ -16,48 +21,53 @@ Evaluated on **24 held-out wells** (286,870 labelled samples) from LogLens' own 
 | Baseline: stratified random | 0.4345 | 0.0910 | 0.0901 | 0.4508 |
 | **Random Forest** | **0.6786** | **0.4346** | **0.4220** | **0.6924** |
 
-Macro averages cover the 11 classes present in the validation wells (Basement occurs in a single training well and cannot be scored).
+Accuracy alone is misleading (Shale is about 66 % of validation samples). Dolomite (F1 0.00), Halite (0.07), Tuff (0.20), Marl (0.24) and Sandstone/Shale (0.31) are weak, and Basement
+cannot be scored (*not scorable*, not 0). This is a single held-out split with no confidence interval. Details: [RESULTS_SUMMARY.md](RESULTS_SUMMARY.md),
+[per-class table](models/v1/PER_CLASS_REPORT.md), [methodology](docs/TECHNICAL_METHODOLOGY.md).
 
-Accuracy alone is misleading: Shale is about 66 % of the validation samples, so always predicting Shale already reaches 0.666 accuracy. The Random Forest's real gain is in balanced accuracy and macro-F1. Several lithologies are still identified poorly (Dolomite F1 0.00, Halite 0.07, Tuff 0.20, Marl 0.24, Sandstone/Shale 0.31). Full per-class results, confusion analysis and limitations: **[RESULTS_SUMMARY.md](RESULTS_SUMMARY.md)**. Per-class table (Basement shown as *not scorable*, not 0): [models/v1/PER_CLASS_REPORT.md](models/v1/PER_CLASS_REPORT.md).
+## What v2 adds
 
-## Dashboard
+| Capability | How |
+|---|---|
+| Read external LAS 1.2/2.0 files (wrapped or not), in memory | `lasio`, with units, descriptions and NULL metadata preserved |
+| Recognise curve mnemonics **without guessing** | canonical / verified alias / unverified alias / ambiguous classes with evidence; aliases always need your confirmation ([reference](docs/CURVE_MAPPING_AND_UNITS.md)) |
+| Check and convert units | exact conversions only (kg/m3, %, us/m, mm, cm, mS/m); missing or contradictory units are never assumed or overridden |
+| Protect against hidden NULL values | suspected sentinels are screened before unit conversion; raw data are never modified and no row is deleted |
+| Data-quality report | per-feature usability, missing and sentinel counts, distribution check against the 94 training wells (non-clipping) |
+| Predict at every eligible depth | rows with no usable measurement get **no** prediction; files with fewer than four usable features are **skipped** (provisional rule) |
+| Traceable export | `predictions.csv` (one row per original depth row), `qc_report.json`, `run_report.md`, `run_manifest.json` with input and model SHA-256 |
+| Dashboard | four stages: Upload and Inspect, Mapping and QC, Predictions and Visualization, Export and Provenance |
 
-Six tabs: Overview, Well viewer, Model performance, Per-class, Feature importance, Limitations.
+Random Forest vote shares are exported as the **Random Forest model vote share (not calibrated probability)**; they are not probabilities and not confidence scores.
+
+## Dashboards
+
+v2 dashboard (`streamlit run app_v2.py`):
+
+![v2 predictions and visualization](docs/screenshots/v2/real_03_predictions.png)
+![v2 mapping decisions and QC](docs/screenshots/v2/alias_02_mapping_qc_decisions_pending.png)
+
+v1 results dashboard (`streamlit run app.py`; it needs `models/v1/val_predictions.csv.gz`, which is generated by training and is not committed):
 
 ![Overview](docs/screenshots/01_overview.png)
 ![Well viewer: log tracks with actual and predicted lithofacies](docs/screenshots/02_well_viewer.png)
-![Confusion matrix and model comparison](docs/screenshots/03_model_performance.png)
-![Per-class performance](docs/screenshots/04_per_class.png)
 
-## Methodology
+## Architecture
 
-- **Data:** FORCE 2020 LAS files (public benchmark, 2,337,639 depth samples, 1,431,383 with an interpreted lithology label, 12 lithofacies classes). Class names follow the competition's own `lithology_keys` mapping.
-- **Features:** GR, RHOB, NPHI, RDEP, DTC, CALI, the six curves present in all 118 wells. Well name, depth, x/y/z location and the label-confidence curve are **not** model inputs.
-- **Preprocessing:** −999.25 and invalid values (non-positive RHOB, RDEP, DTC, CALI) become NaN; rows without a lithology label are dropped (in derived copies only; LAS files are never modified); median imputation with missing-value indicators inside a scikit-learn `Pipeline`.
-- **Models:** `DummyClassifier` baselines versus `RandomForestClassifier(n_estimators=150, max_depth=24, min_samples_leaf=3, class_weight='balanced_subsample', random_state=42)`. Training uses at most ~300,000 rows, sampled per (well, class) so no well/class combination disappears; evaluation uses **all** labelled rows of the held-out wells.
-- **Metrics:** accuracy, balanced accuracy, macro-F1, weighted-F1, per-class precision/recall/F1, confusion matrices. A class with no validation samples is reported as *not scorable*, never as 0.
-- **Reproducibility:** seeds, package versions, the exact training and validation well lists and the model configuration are saved in `models/v1/`.
+```
+LAS file ─► las_io (lasio, in memory) ─► curve_mapping (evidence, aliases need confirmation)
+        ─► decisions (explicit, auditable) ─► sentinels (screen before units) ─► units (exact conversions)
+        ─► v1 cleaning ─► six-column model input ─► QC against the 94-training-well reference
+        ─► four-of-six file rule ─► frozen v1 Random Forest (SHA-256 checked before loading)
+        ─► predictions + QC + manifest (atomic export)        CLI: python -m src.v2     Dashboard: app_v2.py
+```
 
-### Why validation is well-wise
-Depth samples 0.152 m apart within one well are almost duplicates. A random row split would place near-copies in both training and test sets and overstate performance. LogLens holds out complete wells (`GroupShuffleSplit`, 80/20, seed 42: 94 training and 24 validation wells, no overlap; verified by `src/audit_results.py`). One split is still a single estimate; repeated grouped cross-validation is future work.
-
-Design reasoning (why these curves, why imputation, why Random Forest): [docs/LOGLENS_V1_ENGINEERING_NOTES.md](docs/LOGLENS_V1_ENGINEERING_NOTES.md).
-
-## Limitations (summary)
-
-- Single 80/20 well-wise split; no repeated cross-validation or hyper-parameter tuning.
-- Not the official FORCE 2020 test scoring.
-- Each depth sample is classified independently; bed continuity is ignored.
-- Rare classes (Basement 1 well, Halite 4 wells) give unstable or no scores.
-- Labels are expert interpretations, not core-verified truth.
-- Median imputation is not a petrophysical estimate.
-- Predictions are decision support and do not replace petrophysical interpretation or geoscientist review.
-
-The complete list is in [RESULTS_SUMMARY.md](RESULTS_SUMMARY.md).
+The dashboard and the CLI share the same code; the dashboard contains no mapping, unit, QC or model logic of its own. Details: [methodology](docs/TECHNICAL_METHODOLOGY.md).
 
 ## Quick start
 
-Tested with **Python 3.13.7** and the exact package versions pinned in `requirements.txt` (NumPy 2.5.5, pandas 3.1.1, scikit-learn 1.9.1, Streamlit 1.67.0, Plotly 7.2.0, Matplotlib 3.11.2, Joblib 1.6.0, pytest 9.2.0).
+Tested with **Python 3.13.7** and the exact versions pinned in `requirements.txt` (NumPy 2.5.5, pandas 3.1.1, scikit-learn 1.9.1, Streamlit 1.67.0, Plotly 7.2.0,
+Matplotlib 3.11.2, Joblib 1.6.0, lasio 0.34, pytest 9.2.0, huggingface_hub 2.5.0). `huggingface_hub` is installed with everything else; it is only *used* by the dashboard's on-demand cloud model download, which runs only when no local model is installed and a read-only `HF_READ_TOKEN` secret is set. Full guide: [Installation and model acquisition](docs/INSTALL_AND_MODEL.md).
 
 ```bash
 git clone https://github.com/Spooky10L/LogLens-Lithofacies-Classification LogLens_AI
@@ -67,45 +77,88 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-**Get the data (not included in this repository).** Download `LAS_files_Force_2020_all_wells_train_test_blind_hidden_final.zip` from the Zenodo record below and extract it to `data/force_las/`. Keep the original archive unchanged.
-
-**Reproduce the results:**
+**Without the model** you can already inspect files, run QC, survey folders, use dashboard Stages 1 and 2, and run the test suite (model- and data-dependent tests skip):
 
 ```bash
-python -m src.audit_force_las data/force_las --output data/audit   # read-only dataset audit
-python -m src.force_v1 --data data/force_las --output models/v1    # train + evaluate (a few minutes)
-python -m src.audit_results                                         # recompute metrics from saved predictions
-python -m src.publish_report                                        # per-class report (Basement = not scorable)
+python -m src.v2 inspect well.las --out runs/well_inspect
+```
+
+**The frozen model (about 748 MB) is not in Git.** It is verified against the committed SHA-256 (`042d926c26ef2fa1c57edd251abfd0479d285bab2f51a36164472ddfdde124b3`) before it is ever used.
+Install it from a local copy supplied by the project owner:
+
+```bash
+python -m src.v2.model_store --install path/to/random_forest_pipeline.joblib
+python -m src.v2.model_store --verify
+```
+
+**Not yet tested:** no release asset has been published, so a real release download has not been tested, and a real `git clone` from GitHub has not been tested either (see [Installation and model acquisition](docs/INSTALL_AND_MODEL.md) for exactly what was tested). The private Hugging Face route used by the hosted dashboard is tested with a mocked download only.
+
+Then predict, or open the dashboard:
+
+```bash
+python -m src.v2 predict well.las --out runs/well_run [--decisions decisions.json]
+streamlit run app_v2.py
 pytest -q
 ```
 
-**Launch the dashboard:**
+Guides: [CLI](docs/CLI_GUIDE.md) · [Dashboard](docs/DASHBOARD_GUIDE.md) · [Curve mapping and units](docs/CURVE_MAPPING_AND_UNITS.md).
+
+## Reproducing the v1 results (needs the FORCE 2020 data)
+
+The FORCE 2020 LAS archive is **not** included. Download `LAS_files_Force_2020_all_wells_train_test_blind_hidden_final.zip` from the Zenodo record below, keep the original archive unchanged, and extract it to `data/force_las/`.
+To avoid overwriting the frozen v1 results, write a retrained model to a **different** folder:
 
 ```bash
-streamlit run app.py
+python -m src.audit_force_las data/force_las --output data/audit
+python -m src.force_v1 --data data/force_las --output models/v1_retrain
 ```
 
-It opens at http://localhost:8501, reads the saved results in `models/v1/` (plus `data/processed/` and `data/audit/` when present) and never retrains. Held-out wells show genuine predictions; training wells are marked in-sample. The small metric tables and plots in `models/v1/` are committed; the trained model (~750 MB) and the large prediction files are regenerated by the training command.
+A retrained model is a different file with a different SHA-256; it is not the approved model unless its hash matches the manifest (bit-for-bit reproducibility was not tested).
+
+## Documentation
+
+| Document | Content |
+|---|---|
+| [Installation and model acquisition](docs/INSTALL_AND_MODEL.md) | install, what needs the model, obtaining and verifying it, clean-install status |
+| [CLI guide](docs/CLI_GUIDE.md) | `inspect`, `predict`, decisions file, outputs, exit codes |
+| [Dashboard guide](docs/DASHBOARD_GUIDE.md) | the four stages and what each shows |
+| [Curve mapping and supported units](docs/CURVE_MAPPING_AND_UNITS.md) | generated from the code |
+| [Technical methodology](docs/TECHNICAL_METHODOLOGY.md) | group-wise validation, imbalance, metrics, dropout analysis, four-of-six rule, QC reference, sentinels, vote shares |
+| [Known limitations](docs/KNOWN_LIMITATIONS.md) | read before relying on any output |
+| [QC reference](docs/V2_QC_REFERENCE.md) | P1-P99 ranges of the 94 training wells |
+| [Third-party notices](THIRD_PARTY_NOTICES.md) | dataset attribution and dependency licences |
+| [v1 engineering notes](docs/LOGLENS_V1_ENGINEERING_NOTES.md), [domain alignment](docs/DOMAIN_ALIGNMENT.md) | v1 design reasoning and terminology |
+| [Dropout sensitivity](results/v2_dropout/DROPOUT_SENSITIVITY.md), [audit](results/v2_dropout/DROPOUT_AUDIT.md) | curve-dropout analysis on the held-out wells |
+
+## Important limitations (summary)
+
+- Trained and validated **only** on FORCE 2020 (Norwegian Sea). **No external-basin accuracy has been measured**; a local external-compatibility test checked the workflow, not accuracy, and is not published.
+- One held-out group split (94 / 24 wells); not official FORCE scores.
+- Rare lithofacies are weak; each depth is classified independently; labels are expert interpretations.
+- Vote shares are **not** calibrated probabilities. The four-of-six rule and the 30 % QC criterion are **provisional**.
+- Predictions are decision support and do not replace petrophysical interpretation or geoscientist review.
+
+Full list: [Known limitations](docs/KNOWN_LIMITATIONS.md).
 
 ## Project structure
 
 ```
-app.py                  Streamlit dashboard (6 tabs)
-src/force_v1.py         v1 preprocessing, well-wise split, training, evaluation, plots
-src/audit_force_las.py  read-only audit of the LAS files
-src/audit_results.py    re-computes saved metrics, checks well overlap
-src/publish_report.py   per-class publication report from the saved results
-src/dashboard_data.py   dashboard data loading (tested)
-src/dashboard_plots.py  dashboard figures (tested)
+app.py                  v1 results dashboard (6 tabs, unchanged)
+app_v2.py               v2 LAS dashboard (4 stages)
+src/force_v1.py         v1 preprocessing, well-wise split, training, evaluation
+src/audit_*.py          read-only audits of the data and saved results
+src/v2/                 v2 workflow: las_io, curve_mapping, units, sentinels, prepare, predict, export, cli,
+                        model_store, reference_stats, survey, dropout_experiment, ui_helpers
 tests/                  pytest suite
-models/v1/              metrics, per-class report, confusion matrices, plots, well lists
-data/audit/             dataset audit tables
-docs/                   engineering notes and domain alignment
-RESULTS_SUMMARY.md      real results and full limitations
+models/v1/              metrics, per-class report, plots, well lists, model manifest, QC reference
+results/v2_dropout/     dropout sensitivity analysis
+docs/                   guides, methodology, limitations, screenshots
+RESULTS_SUMMARY.md      v1 results and limitations
 LICENSE                 MIT licence (LogLens source code only)
+THIRD_PARTY_NOTICES.md  dataset attribution and dependency licences
 ```
 
-**Earlier prototype (not used for the v1 results):** `src/prepare_force.py`, `src/train.py` and `src/make_demo_data.py` are the first, generic pipeline. `python -m src.make_demo_data` creates a small **synthetic** dataset for smoke-testing the code only; its metrics must never be quoted as performance.
+**Earlier prototype (not used for the results):** `src/prepare_force.py`, `src/train.py` and `src/make_demo_data.py` are the first generic pipeline; `python -m src.make_demo_data` creates a small **synthetic** dataset for smoke-testing the code only.
 
 ## Dataset attribution and licence
 
@@ -117,15 +170,17 @@ LICENSE                 MIT licence (LogLens source code only)
 - Licence: **Creative Commons Attribution 4.0 International (CC BY 4.0)**. The record also states that the original well log data come from the Norwegian government under a NOLD 2.0 licence.
 - Competition repository (documentation, starter notebook, lithology code names): https://github.com/bolgebrygg/Force-2020-Machine-Learning-competition. The record asks that, in addition to the DOI, this repository be referred to when citing.
 
-The dataset is **not** redistributed here. Derived tables in this repository (dataset audit, metrics) are summaries; please credit the dataset authors when reusing them.
+The dataset is **not** redistributed here. **Changes made:** the LAS files were read and cleaned (declared null values and non-positive values removed, unlabelled depths excluded for training), split by well, and used to train a model; derived tables in this repository (dataset audit, metrics, QC reference) are summaries. Please credit the dataset authors when reusing them. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+**External testing status.** The v2 workflow was also exercised, locally, on a collection of LAS files from outside FORCE 2020 to check *compatibility* (parsing, curve mapping, units, QC, refusals, row preservation). That is **not** model validation: those logs have no labels in the LogLens class scheme, so **no accuracy has been measured on any external data**. The external files and everything derived from them are kept out of this repository, pending clarification of the redistribution terms of their source.
 
 ## Licence
 
-The original LogLens source code and documentation are released under the **MIT License** (see [LICENSE](LICENSE)). This is separate from the FORCE 2020 dataset, which is not part of this repository and remains under its own licence (CC BY 4.0), as described in the attribution section above.
+The original LogLens source code and documentation are released under the **MIT License** (see [LICENSE](LICENSE)). This does **not** override the terms of any third-party dataset, software dependency or other third-party material: the FORCE 2020 dataset is not part of this repository and remains under its own licence (CC BY 4.0), and the trained model is derived from it (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ## Relevant petroleum engineering vocabulary
 
-Wireline log interpretation · formation evaluation · lithofacies / lithology classification · gamma-ray, density, neutron porosity, resistivity and sonic logs · petrophysical quality control · subsurface data analytics · machine-learning classification · well-wise validation and model explainability.
+Wireline log interpretation · formation evaluation · lithofacies / lithology classification · gamma-ray, density, neutron porosity, resistivity, sonic and caliper logs · petrophysical quality control · LAS file standard · subsurface data analytics · machine-learning classification · well-wise validation and model explainability.
 
 ## Disclaimer
 

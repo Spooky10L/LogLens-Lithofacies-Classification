@@ -1,0 +1,7 @@
+{
+  "n_labelled": 286870,
+  "n_common_rows": 268755,
+  "common_fraction": 0.9368529298985603,
+  "reproduced_saved_summary_exactly": true,
+  "coverage_formula": "prediction_coverage = rows_predicted / labelled_rows_total (labelled rows over all 24 wells)"
+}

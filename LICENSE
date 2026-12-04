@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 LogLens authors
+Copyright (c) 2026 Parth Dhiman
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -20,7 +20,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Note: this licence covers the original LogLens source code and documentation
-only. The FORCE 2020 dataset is NOT part of this repository and is licensed
-separately by its authors (CC BY 4.0); see the "Dataset attribution and
-licence" section of README.md.
+Scope of this licence: it covers the original LogLens source code and
+documentation only. It does not override, replace or extend the terms of any
+third-party material. In particular:
+
+* The FORCE 2020 dataset is NOT part of this repository. It is licensed
+  separately by its authors (CC BY 4.0, with the original data from the
+  Norwegian government under NOLD 2.0); see "Dataset attribution and licence"
+  in README.md and THIRD_PARTY_NOTICES.md.
+* The trained model file (distributed separately, not in this repository) was
+  trained on that dataset; the dataset attribution applies to it. See
+  THIRD_PARTY_NOTICES.md.
+* Software dependencies are installed from their own distributions and remain
+  under their own licences (THIRD_PARTY_NOTICES.md).
